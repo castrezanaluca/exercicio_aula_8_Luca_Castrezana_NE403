@@ -1,0 +1,258 @@
+---
+title: "pratica_aula_8_Luca_Castrezana"
+format: html
+editor: visual
+---
+
+## Mapa de ocorrências de Eulithidium affine e Bittiolum varium do meu Mestrado
+
+No meu mestrado trabalho com duas espécies de moluscos associados a macroalgas na costa brasileira e Caribe. Nesse mapa estão representados os pontos de coleta.
+
+```{r}
+setwd("C:/Users/castr/OneDrive - Universidade Estadual de Campinas/Desktop/Mestrado/Projeto de Mestrado FAPESP/Parecer e Re-submissão") 
+
+library(ggplot2)
+library(sf)
+library(rnaturalearth)
+library(rnaturalearthdata)
+library(ggspatial)
+library(cowplot)
+library(readxl)
+library(geobr)
+library(dplyr)
+install.packages("cowplot")
+library(cowplot)
+
+# ---------------------------
+# DADOS
+# ---------------------------
+dados <- read_excel("Projeto_FAPESP_Tabela_ocorrências_Eulithidium_affine_Bittiolum_varium.xlsx")
+
+mundo_sf   <- ne_countries(scale = "medium", returnclass = "sf")
+estados_sf <- read_state(year = 2020, showProgress = FALSE)
+
+brasil_sf <- mundo_sf[mundo_sf$admin == "Brazil", ]
+outros_sf <- mundo_sf[mundo_sf$admin != "Brazil", ]
+
+# ---------------------------
+# CLASSIFICAÇÃO DAS OCORRÊNCIAS
+# ---------------------------
+dados_classificados <- dados |>
+  group_by(long, lat) |>
+  mutate(n_sp = n_distinct(species)) |>
+  ungroup() |>
+  mutate(tipo = case_when(
+    n_sp > 1 ~ "coocorrencia",
+    species == "Eulithidium affine" ~ "e_affine",
+    species == "Bittiolum varium" ~ "b_varium"
+  ))
+
+# ---------------------------
+# SEPARAÇÃO DOS DADOS
+# ---------------------------
+coocorrencia_sf <- dados_classificados |>
+  filter(tipo == "coocorrencia") |>
+  distinct(long, lat) |>
+  st_as_sf(coords = c("long", "lat"), crs = 4326)
+
+dados_unicos <- dados_classificados |>
+  filter(tipo != "coocorrencia")
+
+# ---------------------------
+# OFFSET
+# ---------------------------
+OFFSET <- 0.3
+
+dados_unicos <- dados_unicos |>
+  mutate(
+    long_plot = case_when(
+      tipo == "e_affine" ~ long - OFFSET,
+      tipo == "b_varium" ~ long + OFFSET
+    ),
+    lat_plot = lat
+  )
+
+dados_unicos_sf <- st_as_sf(dados_unicos,
+                            coords = c("long_plot", "lat_plot"),
+                            crs = 4326)
+
+# ---------------------------
+# UNIFICAR
+# ---------------------------
+dados_plot_sf <- bind_rows(
+  dados_unicos_sf,
+  coocorrencia_sf |> mutate(tipo = "coocorrencia")
+)
+
+# Garantir ordem da legenda
+dados_plot_sf$tipo <- factor(
+  dados_plot_sf$tipo,
+  levels = c("b_varium", "e_affine", "coocorrencia")
+)
+
+# ---------------------------
+# CORES E FORMAS
+# ---------------------------
+cor_oceano <- "#A8C8E0"
+cor_brasil <- "#F5F0E8"
+cor_outros <- "#C8D8B0"
+cor_borda  <- "gray40"
+
+cores_tipo <- c(
+  "e_affine"     = "#D62728",
+  "b_varium"    = "#FFBE00",
+  "coocorrencia" = "#3B5BA5"
+)
+
+formas_tipo <- c(
+  "e_affine"     = 21,
+  "b_varium"    = 24,
+  "coocorrencia" = 23
+)
+
+# ---------------------------
+# MAPA PRINCIPAL
+# ---------------------------
+mapa_principal <- ggplot() +
+  
+  theme(panel.background = element_rect(fill = cor_oceano, color = NA)) +
+  
+  # Outros países
+  geom_sf(data = outros_sf,
+          fill = cor_outros,
+          color = cor_borda,
+          linewidth = 0.2) +
+  
+  # Brasil
+  geom_sf(data = brasil_sf,
+          fill = cor_brasil,
+          color = "gray30",
+          linewidth = 0.35) +
+  
+  # Estados (SEM preencher)
+  geom_sf(data = estados_sf,
+          fill = NA,
+          color = "gray55",
+          linewidth = 0.15) +
+  
+  # Pontos
+  geom_sf(data   = dados_plot_sf,
+          aes(fill = tipo, shape = tipo),
+          color  = "black",
+          size   = 1.9,
+          stroke = 0.4,
+          alpha  = 0.9) +
+  
+  scale_fill_manual(
+    values = cores_tipo,
+    breaks = c("b_varium", "e_affine", "coocorrencia"),
+    name   = NULL,
+    labels = c(
+      "b_varium"    = expression(italic("Bittiolum varium")),
+      "e_affine"     = expression(italic("Eulithidium affine")),
+      "coocorrencia" = expression(italic("B. varium") ~ "e" ~ italic("E. affine"))
+    )
+  ) +
+  
+  scale_shape_manual(
+    values = formas_tipo,
+    breaks = c("b_varium", "e_affine", "coocorrencia"),
+    name   = NULL,
+    labels = c(
+      "b_varium"    = expression(italic("Bittiolum varium")),
+      "e_affine"     = expression(italic("Eulithidium affine")),
+      "coocorrencia" = expression(italic("B. varium") ~ "e" ~ italic("E. affine"))
+    )
+  ) +
+  
+  coord_sf(
+    xlim   = c(-65, -20),
+    ylim   = c(-35, 25),
+    expand = FALSE
+  ) +
+  
+  annotate(
+    "text",
+    x = -27, y = -13,
+    label    = "Oceano Atlântico",
+    color    = "#2171B5",
+    size     = 3,
+    fontface = "italic",
+    hjust    = 0.5
+  ) +
+  
+  annotation_north_arrow(
+    location    = "br",
+    which_north = "true",
+    style       = north_arrow_fancy_orienteering,
+    pad_x       = unit(0.4, "cm"),
+    pad_y       = unit(3, "cm"),
+    height      = unit(0.8, "cm"),
+    width       = unit(0.8, "cm")
+  ) +
+  
+  annotation_scale(
+    location      = "br",
+    width_hint    = 0.12,
+    pad_x         = unit(0.3, "cm"),
+    pad_y         = unit(2.6, "cm"),
+    unit_category = "metric",
+    style         = "bar",
+    text_cex      = 0.7,
+    height        = unit(0.15, "cm")
+  ) +
+  
+  theme_classic() +
+  theme(
+    panel.background  = element_rect(fill = cor_oceano, color = NA),
+    panel.border      = element_rect(color = "black", fill = NA, linewidth = 0.5),
+    axis.title        = element_text(size = 10),
+    axis.text         = element_text(size = 9),
+    legend.position   = c(0.82, 0.085),
+    legend.background = element_rect(fill = "white", color = "gray60", linewidth = 0.3),
+    legend.text       = element_text(size = 8),
+    legend.key        = element_blank()
+  )
+
+# ---------------------------
+# MAPA INSET
+# ---------------------------
+mapa_inset <- ggplot() +
+  
+  geom_sf(data = outros_sf,
+          fill = cor_outros,
+          color = cor_borda,
+          linewidth = 0.2) +
+  
+  geom_sf(data = brasil_sf,
+          fill = cor_brasil,
+          color = "gray30",
+          linewidth = 0.35) +
+  
+  coord_sf(
+    xlim   = c(-90, -22),
+    ylim   = c(-60, 30),
+    expand = FALSE
+  ) +
+  
+  theme_void() +
+  theme(
+    panel.background = element_rect(fill = cor_oceano, color = NA),
+    panel.border     = element_rect(color = "#1A1A2E", fill = NA, linewidth = 1)
+  )
+
+# ---------------------------
+# COMBINAR
+# ---------------------------
+mapa_final <- ggdraw() +
+  draw_plot(mapa_principal) +
+  draw_plot(
+    mapa_inset,
+    x = 0.68, y = 0.8,
+    width = 0.17, height = 0.17
+  )
+
+mapa_final
+```
+
+
